@@ -1,0 +1,956 @@
+{
+  "name": "n8n-hubspot-notion-sop-runbook-drift-sync-generator",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 */6 * * *"
+            }
+          ]
+        }
+      },
+      "id": "node-schedule-trigger",
+      "name": "Schedule Drift Audit Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1280,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "hubspot-notion-sop-drift-sync",
+        "authentication": "headerAuth",
+        "options": {}
+      },
+      "id": "node-webhook-trigger",
+      "name": "Manual / Webhook Drift Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1280,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg-dry-run",
+              "name": "DRY_RUN",
+              "value": "={{ $env.DRY_RUN !== undefined ? String($env.DRY_RUN).toLowerCase() === 'true' : true }}",
+              "type": "boolean"
+            },
+            {
+              "id": "cfg-sandbox-mode",
+              "name": "SANDBOX_MODE",
+              "value": "={{ $env.SANDBOX_MODE !== undefined ? String($env.SANDBOX_MODE).toLowerCase() === 'true' : true }}",
+              "type": "boolean"
+            },
+            {
+              "id": "cfg-run-id",
+              "name": "RUN_ID",
+              "value": "={{ 'run_' + $now.toMillis() + '_' + Math.random().toString(36).slice(2, 8) }}",
+              "type": "string"
+            },
+            {
+              "id": "cfg-target-env",
+              "name": "TARGET_ENV",
+              "value": "={{ $env.TARGET_ENV || 'sandbox' }}",
+              "type": "string"
+            },
+            {
+              "id": "cfg-notion-db-id",
+              "name": "NOTION_SOP_DATABASE_ID",
+              "value": "={{ $env.NOTION_SOP_DATABASE_ID || 'YOUR_NOTION_SOP_DATABASE_ID' }}",
+              "type": "string"
+            },
+            {
+              "id": "cfg-notion-state-page-id",
+              "name": "NOTION_STATE_PAGE_ID",
+              "value": "={{ $env.NOTION_STATE_PAGE_ID || 'YOUR_NOTION_STATE_PAGE_ID' }}",
+              "type": "string"
+            },
+            {
+              "id": "cfg-slack-channel",
+              "name": "SLACK_ALERT_CHANNEL",
+              "value": "={{ $env.SLACK_ALERT_CHANNEL || 'YOUR_SLACK_CHANNEL_NAME' }}",
+              "type": "string"
+            },
+            {
+              "id": "cfg-max-mutations",
+              "name": "MAX_NOTION_MUTATIONS_PER_RUN",
+              "value": "={{ Number($env.MAX_NOTION_MUTATIONS_PER_RUN || 25) }}",
+              "type": "number"
+            },
+            {
+              "id": "cfg-watched-props",
+              "name": "WATCHED_ENUM_PROPERTIES",
+              "value": "={{ $env.WATCHED_ENUM_PROPERTIES || 'hs_lead_status,lead_source_tier,lifecycle_routing_queue,deal_qualification_status' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "node-normalize-config",
+      "name": "Normalize Runtime Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -1020,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-notion-db",
+              "leftValue": "={{ $json.NOTION_SOP_DATABASE_ID }}",
+              "rightValue": "YOUR_NOTION_SOP_DATABASE_ID",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            },
+            {
+              "id": "cond-notion-nonempty",
+              "leftValue": "={{ $json.NOTION_SOP_DATABASE_ID }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-validate-config",
+      "name": "Validate Config & Safety Flags",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -780,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.hubapi.com/crm/v3/pipelines/deals",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "options": {
+          "retry": {
+            "enabled": true,
+            "maxTries": 4,
+            "waitBetweenTries": 2000
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "node-fetch-deal-pipelines",
+      "name": "Fetch HubSpot Deal Pipelines",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -520,
+        140
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.hubapi.com/crm/v3/pipelines/tickets",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "options": {
+          "retry": {
+            "enabled": true,
+            "maxTries": 4,
+            "waitBetweenTries": 2000
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "node-fetch-ticket-pipelines",
+      "name": "Fetch HubSpot Ticket Pipelines",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -520,
+        340
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.hubapi.com/crm/v3/properties/contacts",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "options": {
+          "retry": {
+            "enabled": true,
+            "maxTries": 4,
+            "waitBetweenTries": 2000
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "node-fetch-contact-properties",
+      "name": "Fetch HubSpot Contact Properties",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -520,
+        540
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.hubapi.com/automation/v4/flows",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "limit",
+              "value": "100"
+            }
+          ]
+        },
+        "options": {
+          "retry": {
+            "enabled": true,
+            "maxTries": 4,
+            "waitBetweenTries": 2000
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "node-fetch-routing-flows",
+      "name": "Fetch HubSpot Routing Flows",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -520,
+        740
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineAll",
+        "options": {}
+      },
+      "id": "node-merge-hubspot-sources",
+      "name": "Merge HubSpot Snapshot Sources",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        -260,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $('Normalize Runtime Config').first().json;\nconst items = $input.all().map((i) => i.json);\n\nconst pipelinePayloads = items.filter((d) => Array.isArray(d.results) && d.results.some((r) => Array.isArray(r.stages)));\nconst dealPipelinesRaw = pipelinePayloads[0];\nconst ticketPipelinesRaw = pipelinePayloads[1];\nconst propsRaw = items.find((d) => Array.isArray(d.results) && d.results.some((r) => Object.prototype.hasOwnProperty.call(r, 'fieldType')));\nconst flowsRaw = items.find((d) => Array.isArray(d.results) && d.results.some((r) => Object.prototype.hasOwnProperty.call(r, 'flowType') || Object.prototype.hasOwnProperty.call(r, 'isEnabled')));\n\nconst watchedProps = String(cfg.WATCHED_ENUM_PROPERTIES || '').split(',').map((s) => s.trim()).filter(Boolean);\n\nconst pipelines = [];\nfor (const [objectType, source] of [['deals', dealPipelinesRaw], ['tickets', ticketPipelinesRaw]]) {\n  const list = Array.isArray(source?.results) ? source.results : [];\n  for (const p of list) {\n    const stages = (Array.isArray(p.stages) ? p.stages : []).map((st) => ({\n      id: String(st.id || ''),\n      label: String(st.label || ''),\n      displayOrder: Number(st.displayOrder ?? 0),\n      probability: st.metadata?.probability ?? null,\n      isClosed: Boolean(st.metadata?.isClosed)\n    })).sort((a, b) => a.displayOrder - b.displayOrder);\n\n    pipelines.push({\n      sopKey: `pipeline:${objectType}:${p.id}`,\n      category: 'pipeline_stage',\n      objectType,\n      pipelineId: String(p.id),\n      pipelineLabel: String(p.label || p.id),\n      archived: Boolean(p.archived),\n      stages\n    });\n  }\n}\n\nconst enumRules = [];\nconst allProps = Array.isArray(propsRaw?.results) ? propsRaw.results : [];\nfor (const prop of allProps) {\n  const name = String(prop.name || '');\n  if (!name) continue;\n  if (watchedProps.length > 0 && !watchedProps.includes(name)) continue;\n  if (name.startsWith('zzz_TEST_')) continue;\n\n  const options = (Array.isArray(prop.options) ? prop.options : []).filter((opt) => !opt.hidden).map((opt) => ({\n    value: String(opt.value || ''),\n    label: String(opt.label || opt.value || ''),\n    displayOrder: Number(opt.displayOrder ?? 0)\n  })).sort((a, b) => a.displayOrder - b.displayOrder);\n\n  enumRules.push({\n    sopKey: `enum:contacts:${name}`,\n    category: 'property_enum',\n    objectType: 'contacts',\n    propertyName: name,\n    propertyLabel: String(prop.label || name),\n    type: String(prop.type || 'enumeration'),\n    options\n  });\n}\n\nconst routingRules = [];\nconst allFlows = Array.isArray(flowsRaw?.results) ? flowsRaw.results : [];\nfor (const flow of allFlows) {\n  const flowId = String(flow.id || '');\n  if (!flowId) continue;\n  const flowName = String(flow.name || `Flow ${flowId}`);\n  const isRouting = /rout|assign|owner|round.?robin|territory|lead.?status/i.test(flowName);\n  if (!isRouting) continue;\n  if (flowName.startsWith('zzz_TEST_')) continue;\n\n  routingRules.push({\n    sopKey: `routing:flow:${flowId}`,\n    category: 'lead_routing',\n    objectType: String(flow.objectTypeId || 'contacts'),\n    flowId,\n    flowName,\n    isEnabled: Boolean(flow.isEnabled),\n    updatedAt: String(flow.updatedAt || '')\n  });\n}\n\nconst canonicalRecords = [...pipelines, ...enumRules, ...routingRules].map((rec) => {\n  const canonicalJson = JSON.stringify(rec);\n  let hash = 2166136261;\n  for (let i = 0; i < canonicalJson.length; i++) {\n    hash ^= canonicalJson.charCodeAt(i);\n    hash = Math.imul(hash, 16777619);\n  }\n  const fingerprint = (hash >>> 0).toString(16).padStart(8, '0');\n  return { ...rec, fingerprint };\n});\n\nreturn [{\n  json: {\n    runId: cfg.RUN_ID,\n    dryRun: cfg.DRY_RUN,\n    sandboxMode: cfg.SANDBOX_MODE,\n    targetEnv: cfg.TARGET_ENV,\n    notionDatabaseId: cfg.NOTION_SOP_DATABASE_ID,\n    notionStatePageId: cfg.NOTION_STATE_PAGE_ID,\n    slackChannel: cfg.SLACK_ALERT_CHANNEL,\n    maxMutationsPerRun: cfg.maxMutationsPerRun,\n    extractedAt: new Date().toISOString(),\n    counts: {\n      pipelines: pipelines.length,\n      enumRules: enumRules.length,\n      routingRules: routingRules.length,\n      total: canonicalRecords.length\n    },\n    records: canonicalRecords\n  }\n}];"
+      },
+      "id": "node-normalize-hubspot-schema",
+      "name": "Normalize HubSpot Config Snapshot",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -20,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.notion.com/v1/databases/{{ $json.notionDatabaseId }}/query",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "notionApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Notion-Version",
+              "value": "2022-06-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"page_size\":100}",
+        "options": {
+          "retry": {
+            "enabled": true,
+            "maxTries": 4,
+            "waitBetweenTries": 2000
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "node-query-notion-sops",
+      "name": "Query Existing Notion SOP Pages",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        440
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const snapshot = $('Normalize HubSpot Config Snapshot').first().json;\nconst notionResp = $input.first().json;\nconst notionPages = Array.isArray(notionResp.results) ? notionResp.results : [];\n\nconst existingByKey = new Map();\nfor (const page of notionPages) {\n  const props = page.properties || {};\n  const sopKey = props.SOP_Key?.rich_text?.[0]?.plain_text || props.SOP_Key?.title?.[0]?.plain_text || '';\n  const fingerprint = props.Config_Fingerprint?.rich_text?.[0]?.plain_text || '';\n  if (sopKey) {\n    existingByKey.set(sopKey, {\n      pageId: page.id,\n      sopKey,\n      fingerprint,\n      title: props.Name?.title?.[0]?.plain_text || sopKey\n    });\n  }\n}\n\nconst currentByKey = new Map();\nfor (const rec of snapshot.records || []) {\n  currentByKey.set(rec.sopKey, rec);\n}\n\nconst driftItems = [];\n\nfor (const [sopKey, rec] of currentByKey.entries()) {\n  const existing = existingByKey.get(sopKey);\n  if (!existing) {\n    driftItems.push({\n      action: 'CREATE',\n      sopKey,\n      category: rec.category,\n      title: `[SOP] ${rec.category.toUpperCase()} - ${rec.pipelineLabel || rec.propertyLabel || rec.flowName || sopKey}`,\n      pageId: null,\n      previousFingerprint: null,\n      currentFingerprint: rec.fingerprint,\n      payload: rec\n    });\n  } else if (existing.fingerprint !== rec.fingerprint) {\n    driftItems.push({\n      action: 'UPDATE',\n      sopKey,\n      category: rec.category,\n      title: existing.title,\n      pageId: existing.pageId,\n      previousFingerprint: existing.fingerprint,\n      currentFingerprint: rec.fingerprint,\n      payload: rec\n    });\n  }\n}\n\nfor (const [sopKey, existing] of existingByKey.entries()) {\n  if (!currentByKey.has(sopKey)) {\n    driftItems.push({\n      action: 'ARCHIVE_CANDIDATE',\n      sopKey,\n      category: 'deprecated_config',\n      title: existing.title,\n      pageId: existing.pageId,\n      previousFingerprint: existing.fingerprint,\n      currentFingerprint: null,\n      payload: { sopKey, archivedInHubSpot: true }\n    });\n  }\n}\n\nconst cappedMutations = driftItems.slice(0, snapshot.maxMutationsPerRun || 25);\nconst truncatedCount = Math.max(0, driftItems.length - cappedMutations.length);\n\nreturn [{\n  json: {\n    runId: snapshot.runId,\n    dryRun: snapshot.dryRun,\n    sandboxMode: snapshot.sandboxMode,\n    targetEnv: snapshot.targetEnv,\n    notionDatabaseId: snapshot.notionDatabaseId,\n    notionStatePageId: snapshot.notionStatePageId,\n    slackChannel: snapshot.slackChannel,\n    extractedAt: snapshot.extractedAt,\n    totalHubSpotTracked: snapshot.records.length,\n    totalNotionTracked: existingByKey.size,\n    totalDriftDetected: driftItems.length,\n    truncatedCount,\n    hasDrift: cappedMutations.length > 0,\n    driftItems: cappedMutations\n  }\n}];"
+      },
+      "id": "node-detect-config-drift",
+      "name": "Detect Config vs Notion Drift",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-has-drift",
+              "leftValue": "={{ $json.hasDrift }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-check-drift",
+      "name": "Any Drift Detected?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        700,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-dry-run",
+              "leftValue": "={{ $json.dryRun }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-dry-run-gate",
+      "name": "DRY_RUN Safety Gate",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        940,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const state = $input.first().json;\nconst items = Array.isArray(state.driftItems) ? state.driftItems : [];\nconst nl = String.fromCharCode(10);\n\nreturn items.map((item) => ({\n  json: {\n    runId: state.runId,\n    dryRun: state.dryRun,\n    sandboxMode: state.sandboxMode,\n    targetEnv: state.targetEnv,\n    notionDatabaseId: state.notionDatabaseId,\n    slackChannel: state.slackChannel,\n    ...item,\n    payloadPreview: JSON.stringify(item.payload, null, 2).slice(0, 1900),\n    markdownSummary: [\n      `# ${item.title}`,\n      `- **SOP Key:** ${item.sopKey}`,\n      `- **Action:** ${item.action}`,\n      `- **Previous Fingerprint:** ${item.previousFingerprint || 'none'}`,\n      `- **Current Fingerprint:** ${item.currentFingerprint || 'none'}`,\n      `- **Generated At:** ${state.extractedAt}`,\n      '',\n      '## Normalized HubSpot Configuration Payload',\n      JSON.stringify(item.payload, null, 2)\n    ].join(nl)\n  }\n}));"
+      },
+      "id": "node-render-sop-markdown",
+      "name": "Render SOP Markdown Payloads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1180,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-create-page",
+              "leftValue": "={{ $json.action }}",
+              "rightValue": "CREATE",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "node-route-create-or-update",
+      "name": "Route CREATE vs UPDATE/FLAG",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1400,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.notion.com/v1/pages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "notionApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Notion-Version",
+              "value": "2022-06-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"parent\":{\"database_id\":\"{{ $json.notionDatabaseId }}\"},\"properties\":{\"Name\":{\"title\":[{\"text\":{\"content\":\"{{ $json.title }}\"}}]},\"SOP_Key\":{\"rich_text\":[{\"text\":{\"content\":\"{{ $json.sopKey }}\"}}]},\"Category\":{\"select\":{\"name\":\"{{ $json.category }}\"}},\"Sync_Status\":{\"select\":{\"name\":\"Synced\"}},\"Config_Fingerprint\":{\"rich_text\":[{\"text\":{\"content\":\"{{ $json.currentFingerprint || '' }}\"}}]}},\"children\":[{\"object\":\"block\",\"type\":\"code\",\"code\":{\"language\":\"json\",\"rich_text\":[{\"text\":{\"content\":\"{{ $json.payloadPreview }}\"}}]}}]}",
+        "options": {
+          "retry": {
+            "enabled": true,
+            "maxTries": 4,
+            "waitBetweenTries": 2000
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "node-notion-create-sop",
+      "name": "Create Notion SOP Page",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1640,
+        340
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.notion.com/v1/pages/{{ $json.pageId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "notionApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Notion-Version",
+              "value": "2022-06-28"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"properties\":{\"Sync_Status\":{\"select\":{\"name\":\"{{ $json.action === 'ARCHIVE_CANDIDATE' ? 'Needs Review' : 'Synced' }}\"}},\"Config_Fingerprint\":{\"rich_text\":[{\"text\":{\"content\":\"{{ $json.currentFingerprint || $json.previousFingerprint || '' }}\"}}]}}}",
+        "options": {
+          "retry": {
+            "enabled": true,
+            "maxTries": 4,
+            "waitBetweenTries": 2000
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "node-notion-update-sop",
+      "name": "Update Notion SOP Page Metadata",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1640,
+        540
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "mode": "append",
+        "options": {}
+      },
+      "id": "node-merge-mutation-results",
+      "name": "Aggregate Mutation Outcomes",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        1900,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all().map((i) => i.json);\nconst ctx = $('Detect Config vs Notion Drift').first().json;\nconst nl = String.fromCharCode(10);\n\nconst report = {\n  runId: ctx.runId,\n  dryRun: ctx.dryRun,\n  sandboxMode: ctx.sandboxMode,\n  targetEnv: ctx.targetEnv,\n  extractedAt: ctx.extractedAt,\n  totalHubSpotTracked: ctx.totalHubSpotTracked,\n  totalNotionTracked: ctx.totalNotionTracked,\n  totalDriftDetected: ctx.totalDriftDetected,\n  truncatedCount: ctx.truncatedCount,\n  processedCount: items.length,\n  status: ctx.dryRun ? 'DRY_RUN_SIMULATED' : 'APPLIED',\n  driftItems: ctx.driftItems.map((d) => ({\n    action: d.action,\n    sopKey: d.sopKey,\n    title: d.title,\n    previousFingerprint: d.previousFingerprint,\n    currentFingerprint: d.currentFingerprint\n  }))\n};\n\nconst lines = [\n  `*RevOps SOP Drift Sync Report* (${report.runId} / ${report.status})`,\n  `Env: ${report.targetEnv} | DRY_RUN: ${report.dryRun} | SANDBOX_MODE: ${report.sandboxMode}`,\n  `HubSpot Tracked: ${report.totalHubSpotTracked} | Notion SOPs: ${report.totalNotionTracked} | Drift Items: ${report.totalDriftDetected}`,\n  ...(report.truncatedCount > 0 ? [`Truncated by cap: ${report.truncatedCount} items`] : []),\n  ...report.driftItems.slice(0, 10).map((d) => `[${d.action}] ${d.title} (${d.sopKey})`)\n];\n\nreturn [{\n  json: {\n    ...report,\n    slackSummaryText: lines.join(nl),\n    markdownReport: JSON.stringify(report, null, 2)\n  }\n}];"
+      },
+      "id": "node-build-audit-report",
+      "name": "Build Audit & Drift Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2140,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $json.slackChannel || 'YOUR_SLACK_CHANNEL_NAME' }}"
+        },
+        "text": "={{ $json.slackSummaryText }}",
+        "otherOptions": {}
+      },
+      "id": "node-slack-notify",
+      "name": "Post Drift Summary to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        2380,
+        340
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const ctx = $('Normalize Runtime Config').first().json;\nconst err = $input.first().json;\n\nreturn [{\n  json: {\n    runId: ctx.RUN_ID || 'unknown_run',\n    status: 'CONFIGURATION_OR_PRECONDITION_HALTED',\n    dryRun: ctx.DRY_RUN,\n    sandboxMode: ctx.SANDBOX_MODE,\n    targetEnv: ctx.TARGET_ENV,\n    errorMessage: err.error?.message || err.message || 'Missing or placeholder NOTION_SOP_DATABASE_ID',\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "node-config-halt-handler",
+      "name": "Handle Missing Config or Guard Halt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -520,
+        960
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 1. Triggers & Runtime Safety Guardrails\n- Runs on a 6-hour cron schedule or via authenticated webhook.\n- Defaults DRY_RUN=true and SANDBOX_MODE=true so live Notion writes never happen accidentally.\n- Validates NOTION_SOP_DATABASE_ID before querying external APIs.",
+        "height": 180,
+        "width": 360,
+        "color": 4
+      },
+      "id": "sticky-safety-guardrails",
+      "name": "Sticky: Safety Guardrails",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1320,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2. HubSpot Config Extraction & Fingerprint Diff\n- Fetches deal/ticket pipelines, watched contact enum properties, and routing flows.\n- Computes deterministic sopKey identifiers and FNV-1a fingerprint hashes.\n- Compares live HubSpot state against existing Notion SOP database pages.",
+        "height": 180,
+        "width": 380,
+        "color": 5
+      },
+      "id": "sticky-diff-engine",
+      "name": "Sticky: Diff Engine",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -560,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 3. Gated Notion Sync & Observability\n- When DRY_RUN=true, simulates SOP creation and metadata updates without mutating Notion.\n- When DRY_RUN=false, enforces MAX_NOTION_MUTATIONS_PER_RUN and publishes a structured summary report.",
+        "height": 180,
+        "width": 380,
+        "color": 6
+      },
+      "id": "sticky-notion-sync",
+      "name": "Sticky: Notion Sync",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1140,
+        100
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule Drift Audit Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalize Runtime Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual / Webhook Drift Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalize Runtime Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Runtime Config": {
+      "main": [
+        [
+          {
+            "node": "Validate Config & Safety Flags",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Config & Safety Flags": {
+      "main": [
+        [
+          {
+            "node": "Fetch HubSpot Deal Pipelines",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch HubSpot Ticket Pipelines",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch HubSpot Contact Properties",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch HubSpot Routing Flows",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handle Missing Config or Guard Halt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch HubSpot Deal Pipelines": {
+      "main": [
+        [
+          {
+            "node": "Merge HubSpot Snapshot Sources",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge HubSpot Snapshot Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch HubSpot Ticket Pipelines": {
+      "main": [
+        [
+          {
+            "node": "Merge HubSpot Snapshot Sources",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge HubSpot Snapshot Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch HubSpot Contact Properties": {
+      "main": [
+        [
+          {
+            "node": "Merge HubSpot Snapshot Sources",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge HubSpot Snapshot Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch HubSpot Routing Flows": {
+      "main": [
+        [
+          {
+            "node": "Merge HubSpot Snapshot Sources",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge HubSpot Snapshot Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge HubSpot Snapshot Sources": {
+      "main": [
+        [
+          {
+            "node": "Normalize HubSpot Config Snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize HubSpot Config Snapshot": {
+      "main": [
+        [
+          {
+            "node": "Query Existing Notion SOP Pages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query Existing Notion SOP Pages": {
+      "main": [
+        [
+          {
+            "node": "Detect Config vs Notion Drift",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Detect Config vs Notion Drift",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detect Config vs Notion Drift": {
+      "main": [
+        [
+          {
+            "node": "Any Drift Detected?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any Drift Detected?": {
+      "main": [
+        [
+          {
+            "node": "DRY_RUN Safety Gate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Audit & Drift Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DRY_RUN Safety Gate": {
+      "main": [
+        [
+          {
+            "node": "Build Audit & Drift Report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Render SOP Markdown Payloads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render SOP Markdown Payloads": {
+      "main": [
+        [
+          {
+            "node": "Route CREATE vs UPDATE/FLAG",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route CREATE vs UPDATE/FLAG": {
+      "main": [
+        [
+          {
+            "node": "Create Notion SOP Page",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update Notion SOP Page Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Notion SOP Page": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Mutation Outcomes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Aggregate Mutation Outcomes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Notion SOP Page Metadata": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Mutation Outcomes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Aggregate Mutation Outcomes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Mutation Outcomes": {
+      "main": [
+        [
+          {
+            "node": "Build Audit & Drift Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Audit & Drift Report": {
+      "main": [
+        [
+          {
+            "node": "Post Drift Summary to Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "staticData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}
