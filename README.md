@@ -69,6 +69,8 @@ This workflow treats live HubSpot configuration metadata as the source of truth 
 
 ## Architecture & Node Breakdown
 
+![Workflow Overview](./assets/workflow-overview.png)
+
 ### ASCII Flow Diagram
 
 ```text
